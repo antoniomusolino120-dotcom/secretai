@@ -45,6 +45,17 @@ async def access_token(database, org_id):
             response.raise_for_status()
             result = response.json()
             token = result["access_token"]
+        except httpx.HTTPStatusError as exc:
+            # OAuth invalid_grant is a revoked/expired refresh token, not a
+            # transient outage. Never log the refresh token or provider body.
+            error = None
+            try:
+                error = exc.response.json().get("error")
+            except (ValueError, AttributeError):
+                pass
+            if error in {"invalid_grant", "invalid_client", "unauthorized_client"}:
+                raise HTTPException(409, "Autorizzazione Google scaduta o revocata: ricollega Google Calendar")
+            raise HTTPException(502, "Google non ha accettato l'aggiornamento dell'accesso; riprova")
         except (httpx.HTTPError, ValueError, KeyError):
             raise HTTPException(502, "Aggiornamento token Google non riuscito; verifica il collegamento")
     if result.get("refresh_token"):
@@ -130,6 +141,11 @@ def install(database, current_user, require_org):
             db.execute("""INSERT INTO google_connections(organization_id,token_ciphertext) VALUES (?,?)
                 ON CONFLICT(organization_id) DO UPDATE SET token_ciphertext=excluded.token_ciphertext""",
                        (org_id, encrypt(tokens["refresh_token"])))
+            # Recover unconfirmed local bookings only after OAuth was actually
+            # renewed. Upserts use deterministic Google event IDs.
+            pending=db.execute("SELECT id FROM appointments WHERE organization_id=? AND status='pending_sync' AND sync_status='pending'",(org_id,)).fetchall()
+            for appointment in pending:
+                enqueue(db,org_id,"google_upsert",{"appointment_id":appointment["id"]},f"google:reconnect:upsert:{org_id}:{appointment['id']}:{time.time_ns()}")
             enqueue(db,org_id,"google_reconcile",{"calendar_id":"primary"},f"google:connect:{org_id}:{time.time_ns()}")
             audit(db, "google.connected", user_id, org_id, org_id)
         if "text/html" in request.headers.get("accept", ""):
