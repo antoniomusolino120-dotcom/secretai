@@ -146,7 +146,10 @@ def install(database, current_user, require_org):
             pending=db.execute("SELECT id FROM appointments WHERE organization_id=? AND status='pending_sync' AND sync_status='pending'",(org_id,)).fetchall()
             for appointment in pending:
                 enqueue(db,org_id,"google_upsert",{"appointment_id":appointment["id"]},f"google:reconnect:upsert:{org_id}:{appointment['id']}:{time.time_ns()}")
-            enqueue(db,org_id,"google_reconcile",{"calendar_id":"primary"},f"google:connect:{org_id}:{time.time_ns()}")
+            calendars=db.execute("SELECT calendar_id,read_calendar_ids_json FROM google_connections WHERE organization_id=?",(org_id,)).fetchone()
+            selected_ids=json.loads(calendars["read_calendar_ids_json"]) if calendars else []
+            for cid in selected_ids:
+                enqueue(db,org_id,"google_reconcile",{"calendar_id":cid},f"google:connect:{org_id}:{cid}:{time.time_ns()}")
             audit(db, "google.connected", user_id, org_id, org_id)
         if "text/html" in request.headers.get("accept", ""):
             return RedirectResponse(os.getenv("SECRET_AI_PUBLIC_URL", "https://secretai-iota.vercel.app").rstrip("/") + "/#connections", status_code=303)
