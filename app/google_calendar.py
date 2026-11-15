@@ -143,7 +143,7 @@ def install(database, current_user, require_org):
                        (org_id, encrypt(tokens["refresh_token"])))
             # Recover unconfirmed local bookings only after OAuth was actually
             # renewed. Upserts use deterministic Google event IDs.
-            pending=db.execute("SELECT id FROM appointments WHERE organization_id=? AND status='pending_sync' AND sync_status='pending'",(org_id,)).fetchall()
+            pending=db.execute("SELECT id FROM appointments WHERE organization_id=? AND status='pending_sync' AND sync_status IN ('pending','attention')",(org_id,)).fetchall()
             for appointment in pending:
                 enqueue(db,org_id,"google_upsert",{"appointment_id":appointment["id"]},f"google:reconnect:upsert:{org_id}:{appointment['id']}:{time.time_ns()}")
             calendars=db.execute("SELECT calendar_id,read_calendar_ids_json FROM google_connections WHERE organization_id=?",(org_id,)).fetchone()
