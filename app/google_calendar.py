@@ -206,8 +206,11 @@ def install(database, current_user, require_org):
     def disconnect(organization_id: int, user_id: int = Depends(current_user)):
         require_org(user_id, organization_id, owner=True)
         with database(write=True, organization_id=organization_id) as db:
-            if db.execute("SELECT 1 FROM appointments WHERE organization_id=? AND status<>'cancelled' AND sync_status<>'local' LIMIT 1", (organization_id,)).fetchone():
-                raise HTTPException(409, "Gestisci gli appuntamenti collegati prima di scollegare Google")
+            # Disconnect is a credential operation, not appointment deletion.
+            # Preserve all local reservations and remote event IDs for a safe
+            # reconnection to the same write calendar.
+            db.execute("UPDATE appointments SET sync_status='attention' WHERE organization_id=? AND sync_status='pending'",(organization_id,))
+            db.execute("UPDATE jobs SET status='attention',last_error='Google Calendar disconnected; reconnect before retrying' WHERE organization_id=? AND kind IN ('google_upsert','google_delete','google_reconcile') AND status='pending'",(organization_id,))
             db.execute("DELETE FROM google_connections WHERE organization_id=?", (organization_id,))
             db.execute('DELETE FROM google_cursors WHERE organization_id=?',(organization_id,))
             db.execute('DELETE FROM google_watches WHERE organization_id=?',(organization_id,))
