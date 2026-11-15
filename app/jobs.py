@@ -44,12 +44,18 @@ async def run_once(database, handlers):
         await asyncio.wait_for(handlers[job["kind"]](job, json.loads(job["payload_json"])), timeout=120)
     except AttentionRequired as exc:
         status, error = "attention", str(exc)[:200]
-    except Exception:
-        # Exception text can contain credentials or customer data. Store only a code.
-        status = "pending" if job["attempts"] < 5 else "failed"
-        error = "Provider operation failed; retry scheduled" if status == "pending" else "Retry limit reached"
-        if job["kind"] in {"meta_send", "browser_run"}:
-            status, error = "attention", "External outcome requires operator review"
+    except Exception as exc:
+        # Keep safe error classes/codes, never provider response bodies or tokens.
+        from fastapi import HTTPException
+        import logging
+        if job["kind"].startswith("google_") and isinstance(exc, HTTPException) and exc.status_code == 409:
+            status, error = "attention", "Google authorization expired; reconnect Calendar"
+        else:
+            status = "pending" if job["attempts"] < 5 else "failed"
+            error = ("Provider operation failed; retry scheduled" if status == "pending" else "Retry limit reached")
+            if job["kind"] in {"meta_send", "browser_run"}:
+                status, error = "attention", "External outcome requires operator review"
+        logging.getLogger(__name__).warning("job_failure kind=%s org=%s job=%s error_type=%s http_status=%s",job["kind"],job["organization_id"],job["id"],type(exc).__name__,getattr(exc,"status_code",None))
     with database(write=True, organization_id=job["organization_id"]) as db:
         db.execute("""UPDATE jobs SET status=?,last_error=?,available_at=?,locked_until=NULL,lease_token=NULL
             WHERE id=? AND lease_token=? AND status='running'""",
